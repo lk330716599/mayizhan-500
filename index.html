@@ -185,12 +185,28 @@
       .chip[aria-pressed="true"] { background: var(--text); color: var(--bg); border-color: var(--text); }
       .empty { color: var(--dim); padding: 14px 4px; font-size: 16px; }
 
-      #compFrame {
-        width: 100%; height: 420px; max-height: 62vh; min-height: 300px;
-        border: 1px solid var(--border); border-radius: var(--radius);
-        background: #e8eef2; display: block; margin-top: 10px;
-      }
       .comp-alert { color: var(--red); font-weight: 800; font-size: 17px; margin: 10px 2px 0; }
+      .comp-summary { font-size: 17px; font-weight: 800; margin: 12px 2px 2px; }
+      .comp-summary .in500 { color: var(--red); }
+      .comp-status { color: var(--dim); font-size: 16px; margin: 12px 2px 2px; }
+      .comp-status.error { color: var(--red); font-weight: 700; }
+      .comp-row {
+        display: flex; align-items: center; gap: 10px; width: 100%;
+        min-height: 56px; padding: 9px 6px;
+        border-bottom: 1px solid var(--border);
+        color: var(--text); text-decoration: none; text-align: left;
+      }
+      .comp-row:last-child { border-bottom: 0; }
+      .comp-row .row-name { font-size: 17px; }
+      .comp-row .row-sub { font-size: 14px; }
+      .comp-row .row-dist { font-size: 19px; white-space: nowrap; }
+      .comp-row.in500 { background: rgba(217, 45, 32, .08); border-radius: 10px; }
+      .comp-row.in500 .row-name, .comp-row.in500 .row-dist { color: var(--red); }
+      .comp-tag {
+        flex: none; font-size: 13px; font-weight: 800;
+        padding: 2px 8px; border-radius: 999px;
+        background: var(--red); color: #fff;
+      }
       .comp-btns { display: flex; gap: 8px; margin-top: 12px; }
       .comp-btn {
         flex: 1; min-height: 56px; border-radius: 12px;
@@ -250,11 +266,12 @@
             <button type="button" class="chip" id="compR500" aria-pressed="false">只看500米内</button>
           </div>
           <p class="comp-alert" id="compAlert" hidden>这是500米范围：圈里只要有竞品充电站，就要重点核，别直接报。</p>
-          <iframe id="compFrame" title="高德地图：周边竞品充电站" loading="lazy"
-                  referrerpolicy="strict-origin-when-cross-origin" allowfullscreen></iframe>
+          <p class="comp-summary" id="compSummary" hidden></p>
+          <p class="comp-status" id="compStatus" role="status" aria-live="polite">正在查周边竞品…</p>
+          <div id="compList"></div>
           <p class="hint">
-            高德图上点竞品圆点看站名和地址，距离以高德显示为准。竞品枪数、充电人数公开搜索查不到，
-            判断竞品量还得去现场看。图没加载出来，就点下面按钮在高德里打开。
+            一行一家，按距离从近到远排，点一行在高德里打开这家。竞品枪数、充电人数公开搜索查不到，
+            判断竞品量还得去现场看。列表没查出来，就点下面按钮在高德里打开。
           </p>
           <div class="comp-btns">
             <a class="comp-btn" id="compListLink" href="#" target="_blank" rel="noopener">高德列表看竞品</a>
@@ -618,33 +635,177 @@
         return m < 500 ? "#d92d20" : m < 1000 ? "#b45309" : "#1d9e57";
       }
 
-      // 周边竞品：高德官方免密钥嵌入搜索（公开分享页不能放服务端Key）。
-      // iframe 跨域读不到站名列表，所以站名/地址/距离在高德图内点看，
-      // 另给列表版、地图版跳转；500米单独一档，圈内有竞品重点核。
+      // 周边竞品：高德 JS API 2.0 PlaceSearch 周边搜索，原生列表一行一家。
+      // 浏览器端 Key 已绑域名 lk330716599.github.io；在别的域名下打开会查失败，
+      // 这时明确提示并保留下面高德跳转按钮。一次查1公里，切500米只做本地筛选。
+      var AMAP_KEY = "013721433adc5018f88a46b378147357";
+      var AMAP_SECURITY_CODE = "83a674b9df3d5d68cb6177b87c23a569";
       var compRadius = 1000;
-      function renderCompetitors() {
-        if (!checked) return;
-        var lng = checked.lng.toFixed(6), lat = checked.lat.toFixed(6);
-        $("compEmpty").hidden = true;
-        $("compBody").hidden = false;
-        $("compAlert").hidden = compRadius !== 500;
+      var compState = { status: "idle", pois: [], total: 0, message: "", seq: 0 };
+      var amapPromise = null;
+
+      function loadAMap() {
+        if (window.AMap && window.AMap.PlaceSearch) return Promise.resolve();
+        if (amapPromise) return amapPromise;
+        amapPromise = new Promise(function (resolve, reject) {
+          window._AMapSecurityConfig = { securityJsCode: AMAP_SECURITY_CODE };
+          var script = document.createElement("script");
+          var timer = setTimeout(function () {
+            reject(new Error("高德接口加载超时"));
+          }, 15000);
+          script.src = "https://webapi.amap.com/maps?v=2.0&key=" + AMAP_KEY +
+            "&plugin=AMap.PlaceSearch";
+          script.onload = function () {
+            clearTimeout(timer);
+            if (window.AMap && window.AMap.PlaceSearch) resolve();
+            else reject(new Error("高德接口没加载完整"));
+          };
+          script.onerror = function () {
+            clearTimeout(timer);
+            reject(new Error("高德接口加载失败，检查网络"));
+          };
+          document.head.appendChild(script);
+        });
+        // 失败后允许下次重试重新加载
+        amapPromise.catch(function () { amapPromise = null; });
+        return amapPromise;
+      }
+
+      function poiText(v) {
+        if (Array.isArray(v)) return v.join("");
+        return v == null ? "" : String(v);
+      }
+
+      function renderCompList() {
         $("compR1000").setAttribute("aria-pressed", String(compRadius === 1000));
         $("compR500").setAttribute("aria-pressed", String(compRadius === 500));
-        $("compFrame").src =
-          "https://www.amap.com/ssr/embed/search?keyword=" + encodeURIComponent("充电站") +
-          "&lng=" + lng + "&lat=" + lat + "&radius=" + compRadius +
-          "&name=" + encodeURIComponent(checked.fromLocate ? "你在这里" : "新查点位") +
-          "&zoom=15&platform=pc&src=maodian";
+        $("compAlert").hidden = compRadius !== 500;
+        var summary = $("compSummary"), status = $("compStatus"), list = $("compList");
+        summary.hidden = true;
+        list.innerHTML = "";
+        if (compState.status === "loading") {
+          status.textContent = "正在查周边1公里竞品充电站…";
+          status.className = "comp-status";
+          status.hidden = false;
+          return;
+        }
+        if (compState.status === "error") {
+          status.textContent = compState.message;
+          status.className = "comp-status error";
+          status.hidden = false;
+          return;
+        }
+        if (compState.status !== "done") {
+          status.hidden = true;
+          return;
+        }
+        var in500 = compState.pois.filter(function (p) { return p.distM <= 500; });
+        summary.innerHTML = "周边1公里共 " + compState.pois.length + " 家竞品" +
+          (in500.length
+            ? '，<span class="in500">其中500米内 ' + in500.length + " 家，要重点核</span>"
+            : "，500米内没有") +
+          (compState.total > compState.pois.length
+            ? "（高德共返回 " + compState.total + " 家，这里列最近的 " + compState.pois.length + " 家）"
+            : "");
+        summary.hidden = false;
+        var shown = compRadius === 500 ? in500 : compState.pois;
+        if (!shown.length) {
+          status.textContent = compRadius === 500
+            ? "500米内没查到竞品充电站。高德数据可能有漏，现场再看一圈。"
+            : "周边1公里没查到竞品充电站。高德数据可能有漏，现场再看一圈。";
+          status.className = "comp-status";
+          status.hidden = false;
+          return;
+        }
+        status.hidden = true;
+        list.innerHTML = shown.map(function (p) {
+          var near = p.distM <= 500;
+          var href = p.lng != null && p.lat != null
+            ? "https://uri.amap.com/marker?position=" + p.lng + "," + p.lat +
+              "&name=" + encodeURIComponent(p.name) + "&src=maodian&callnative=0"
+            : $("compMapLink").href;
+          return '<a class="comp-row' + (near ? " in500" : "") + '" href="' + esc(href) +
+            '" target="_blank" rel="noopener">' +
+            '<span class="row-main"><span class="row-name">' + esc(p.name) + "</span><br>" +
+            '<span class="row-sub">' + esc(p.address || "地址未标注") + "</span></span>" +
+            (near ? '<span class="comp-tag">500米内</span>' : "") +
+            '<span class="row-dist num">' + fmtDist(p.distM) + "</span></a>";
+        }).join("");
+      }
+
+      function renderCompetitors() {
+        if (!checked) return;
+        var lng = checked.lng, lat = checked.lat;
+        $("compEmpty").hidden = true;
+        $("compBody").hidden = false;
         var base = "https://uri.amap.com/search?keyword=" + encodeURIComponent("充电站") +
-          "&center=" + lng + "," + lat + "&src=maodian&callnative=0&view=";
+          "&center=" + lng.toFixed(6) + "," + lat.toFixed(6) +
+          "&src=maodian&callnative=0&view=";
         $("compListLink").href = base + "list";
         $("compMapLink").href = base + "map";
+
+        var seq = ++compState.seq;
+        compState.status = "loading";
+        compState.pois = [];
+        compState.total = 0;
+        compState.message = "";
+        renderCompList();
+
+        loadAMap().then(function () {
+          if (seq !== compState.seq) return;
+          var placeSearch = new window.AMap.PlaceSearch({
+            pageSize: 50,
+            pageIndex: 1,
+            extensions: "base"
+          });
+          placeSearch.searchNearBy("充电站", [lng, lat], 1000, function (status, result) {
+            if (seq !== compState.seq) return;
+            if (status === "complete" && result && result.poiList &&
+                Array.isArray(result.poiList.pois)) {
+              compState.pois = result.poiList.pois.map(function (poi) {
+                var loc = poi.location || {};
+                var pLng = typeof loc.getLng === "function" ? loc.getLng() : loc.lng;
+                var pLat = typeof loc.getLat === "function" ? loc.getLat() : loc.lat;
+                var distM = Number(poi.distance);
+                if (!isFinite(distM) && pLng != null && pLat != null) {
+                  distM = haversineM(lng, lat, Number(pLng), Number(pLat));
+                }
+                return {
+                  name: poiText(poi.name) || "未命名充电站",
+                  address: poiText(poi.address),
+                  distM: isFinite(distM) ? distM : 999999,
+                  lng: pLng != null ? Number(pLng) : null,
+                  lat: pLat != null ? Number(pLat) : null
+                };
+              }).filter(function (p) { return p.distM <= 1000; })
+                .sort(function (a, b) { return a.distM - b.distM; });
+              compState.total = Number(result.poiList.count) || compState.pois.length;
+              compState.status = "done";
+            } else if (status === "no_data") {
+              compState.pois = [];
+              compState.total = 0;
+              compState.status = "done";
+            } else {
+              compState.status = "error";
+              compState.message = "竞品列表没查出来（高德返回：" +
+                poiText(result && result.info ? result.info : status) +
+                "）。点下面按钮在高德里看，别按「没有竞品」处理。";
+            }
+            renderCompList();
+          });
+        }).catch(function (err) {
+          if (seq !== compState.seq) return;
+          compState.status = "error";
+          compState.message = "竞品列表没查出来（" + err.message +
+            "）。点下面按钮在高德里看，别按「没有竞品」处理。";
+          renderCompList();
+        });
       }
       $("compR1000").addEventListener("click", function () {
-        compRadius = 1000; renderCompetitors();
+        compRadius = 1000; renderCompList();
       });
       $("compR500").addEventListener("click", function () {
-        compRadius = 500; renderCompetitors();
+        compRadius = 500; renderCompList();
       });
 
       function runCheck(lng, lat, fromLocate, accuracy) {
