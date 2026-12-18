@@ -185,6 +185,21 @@
       .chip[aria-pressed="true"] { background: var(--text); color: var(--bg); border-color: var(--text); }
       .empty { color: var(--dim); padding: 14px 4px; font-size: 16px; }
 
+      #compFrame {
+        width: 100%; height: 420px; max-height: 62vh; min-height: 300px;
+        border: 1px solid var(--border); border-radius: var(--radius);
+        background: #e8eef2; display: block; margin-top: 10px;
+      }
+      .comp-alert { color: var(--red); font-weight: 800; font-size: 17px; margin: 10px 2px 0; }
+      .comp-btns { display: flex; gap: 8px; margin-top: 12px; }
+      .comp-btn {
+        flex: 1; min-height: 56px; border-radius: 12px;
+        background: var(--blue); color: #fff; text-decoration: none;
+        display: flex; align-items: center; justify-content: center;
+        font-size: 18px; font-weight: 800; text-align: center; padding: 6px 8px;
+      }
+      .comp-btn.alt { background: var(--text); color: var(--bg); }
+
       footer { margin-top: 20px; color: var(--dim); font-size: 15px; }
       footer p { margin: 0 0 6px; }
       footer .rules { color: var(--text); font-weight: 600; }
@@ -194,7 +209,7 @@
     <main>
       <header>
         <h1><span class="brand">茂电</span>蚂蚁站 · 500米查重</h1>
-        <p>到现场先查一下：500米内有没有咱已经报过的点位。</p>
+        <p>到现场先查一下：500米内有没有咱已经报过的点位，顺带看周边1公里竞品充电站。</p>
         <p class="legend" id="legend"></p>
       </header>
 
@@ -222,6 +237,30 @@
         <h2>最近的3个点位</h2>
         <div id="nearList"></div>
         <p class="hint" id="abandonedNote" hidden></p>
+      </section>
+
+      <section class="card" id="compCard">
+        <h2>周边竞品充电站（高德）</h2>
+        <p class="hint" id="compEmpty" style="margin-top:0">
+          先点上面「定位我」或粘贴经纬度查一下，这里自动出该位置周边1公里的竞品充电站。
+        </p>
+        <div id="compBody" hidden>
+          <div class="chips" style="margin-top:0" role="group" aria-label="竞品搜索半径">
+            <button type="button" class="chip" id="compR1000" aria-pressed="true">周边1公里</button>
+            <button type="button" class="chip" id="compR500" aria-pressed="false">只看500米内</button>
+          </div>
+          <p class="comp-alert" id="compAlert" hidden>这是500米范围：圈里只要有竞品充电站，就要重点核，别直接报。</p>
+          <iframe id="compFrame" title="高德地图：周边竞品充电站" loading="lazy"
+                  referrerpolicy="strict-origin-when-cross-origin" allowfullscreen></iframe>
+          <p class="hint">
+            高德图上点竞品圆点看站名和地址，距离以高德显示为准。竞品枪数、充电人数公开搜索查不到，
+            判断竞品量还得去现场看。图没加载出来，就点下面按钮在高德里打开。
+          </p>
+          <div class="comp-btns">
+            <a class="comp-btn" id="compListLink" href="#" target="_blank" rel="noopener">高德列表看竞品</a>
+            <a class="comp-btn alt" id="compMapLink" href="#" target="_blank" rel="noopener">高德地图看竞品</a>
+          </div>
+        </div>
       </section>
 
       <div id="mapWrap">
@@ -261,7 +300,7 @@
 
       <footer>
         <p class="rules">规矩：500米内别报；500–1000米看特审（要看竞品数据和车流）；1000米外可报。</p>
-        <p>已放弃的9个点位不拦路，查重时不算。距离是直线距离。</p>
+        <p>已放弃的9个点位不拦路，查重时不算。距离是直线距离。周边竞品是高德地图公开数据，可能有漏，现场再核一遍。</p>
         <p>点位数据截至2026年12月18日，共44个。新报的点位以公司最新总表为准，拿不准先问公司再报。</p>
         <p>茂电超充</p>
       </footer>
@@ -579,6 +618,35 @@
         return m < 500 ? "#d92d20" : m < 1000 ? "#b45309" : "#1d9e57";
       }
 
+      // 周边竞品：高德官方免密钥嵌入搜索（公开分享页不能放服务端Key）。
+      // iframe 跨域读不到站名列表，所以站名/地址/距离在高德图内点看，
+      // 另给列表版、地图版跳转；500米单独一档，圈内有竞品重点核。
+      var compRadius = 1000;
+      function renderCompetitors() {
+        if (!checked) return;
+        var lng = checked.lng.toFixed(6), lat = checked.lat.toFixed(6);
+        $("compEmpty").hidden = true;
+        $("compBody").hidden = false;
+        $("compAlert").hidden = compRadius !== 500;
+        $("compR1000").setAttribute("aria-pressed", String(compRadius === 1000));
+        $("compR500").setAttribute("aria-pressed", String(compRadius === 500));
+        $("compFrame").src =
+          "https://www.amap.com/ssr/embed/search?keyword=" + encodeURIComponent("充电站") +
+          "&lng=" + lng + "&lat=" + lat + "&radius=" + compRadius +
+          "&name=" + encodeURIComponent(checked.fromLocate ? "你在这里" : "新查点位") +
+          "&zoom=15&platform=pc&src=maodian";
+        var base = "https://uri.amap.com/search?keyword=" + encodeURIComponent("充电站") +
+          "&center=" + lng + "," + lat + "&src=maodian&callnative=0&view=";
+        $("compListLink").href = base + "list";
+        $("compMapLink").href = base + "map";
+      }
+      $("compR1000").addEventListener("click", function () {
+        compRadius = 1000; renderCompetitors();
+      });
+      $("compR500").addEventListener("click", function () {
+        compRadius = 500; renderCompetitors();
+      });
+
       function runCheck(lng, lat, fromLocate, accuracy) {
         checked = { lng: lng, lat: lat, fromLocate: !!fromLocate, accuracy: accuracy || null };
         var ranked = POINTS.map(function (p, i) {
@@ -633,6 +701,7 @@
         }
 
         bindRowClicks($("nearList"));
+        renderCompetitors();
         renderList();
         setMapView({ lng: lng, lat: lat }, 14, true);
         v.scrollIntoView({ block: "nearest" });
