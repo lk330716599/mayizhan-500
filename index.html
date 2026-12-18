@@ -313,6 +313,7 @@
         </div>
         <div class="chips" id="chips" role="group" aria-label="按状态筛选"></div>
         <div id="pointList" style="margin-top:6px"></div>
+        <div id="pager" style="display:flex;justify-content:space-between;align-items:center;margin-top:10px"></div>
       </section>
 
       <footer>
@@ -396,6 +397,7 @@
       var selectedIdx = null;
       var mapFailed = false;
       var filterCat = "全部";
+      var listPage = 1, PAGE_SIZE = 10;
 
       var $ = function (id) { return document.getElementById(id); };
 
@@ -924,10 +926,21 @@
             distHtml + "</button>"
           );
         });
+        var pages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
+        if (listPage > pages) listPage = pages;
+        var pageRows = rows.slice((listPage - 1) * PAGE_SIZE, listPage * PAGE_SIZE);
         $("pointList").innerHTML = rows.length
-          ? rows.join("")
+          ? pageRows.join("")
           : '<p class="empty">没找到这个点位，换个名字试试。</p>';
         bindRowClicks($("pointList"));
+        $("pager").innerHTML = rows.length > PAGE_SIZE
+          ? '<button type="button" class="chip" id="prevPage"' + (listPage <= 1 ? " disabled" : "") + '>上一页</button>' +
+            '<span class="hint">第 ' + listPage + " / " + pages + " 页 · 共 " + rows.length + ' 个</span>' +
+            '<button type="button" class="chip" id="nextPage"' + (listPage >= pages ? " disabled" : "") + '>下一页</button>'
+          : "";
+        var prev = $("prevPage"), next = $("nextPage");
+        if (prev) prev.addEventListener("click", function () { listPage--; renderList(); });
+        if (next) next.addEventListener("click", function () { listPage++; renderList(); });
       }
 
       // 筛选 chips
@@ -940,7 +953,7 @@
         }).join("");
         $("chips").querySelectorAll(".chip").forEach(function (chip) {
           chip.addEventListener("click", function () {
-            filterCat = chip.getAttribute("data-cat");
+            filterCat = chip.getAttribute("data-cat"); listPage = 1;
             $("chips").querySelectorAll(".chip").forEach(function (c) {
               c.setAttribute("aria-pressed", String(c === chip));
             });
@@ -949,7 +962,7 @@
         });
       })();
 
-      $("searchInput").addEventListener("input", renderList);
+      $("searchInput").addEventListener("input", function () { listPage = 1; renderList(); });
 
       $("pasteForm").addEventListener("submit", function (e) {
         e.preventDefault();
